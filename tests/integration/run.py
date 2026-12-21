@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -91,6 +92,22 @@ def dismiss(page: Page, name: str) -> None:
         page.wait_for_timeout(1000)
 
 
+def open_form(page: Page, url: str) -> None:
+    """Load a page of the web vault until its e-mail field is there. The engine is still
+    setting up the networks just after Vaultwarden starts, and Chromium drops what it is
+    loading when the host's interfaces change (net::ERR_NETWORK_CHANGED)."""
+    for attempt in range(3):
+        try:
+            page.goto(url)
+            page.locator("input[type=email]").first.wait_for(timeout=20000)
+            return
+        except PlaywrightError as failed:
+            if attempt == 2:
+                raise
+            print(f"  loading {url} again: {str(failed).splitlines()[0]}", flush=True)
+            page.goto("about:blank")
+
+
 def shown(page: Page, events: list[str]) -> str:
     """What the sign-up page showed; no secret is on it (passwords stay in their fields)."""
     body = page.locator("body").inner_text()[:600]
@@ -110,7 +127,7 @@ def register(page: Page, who: str) -> None:
 
 
 def fill_signup(page: Page, who: str) -> None:
-    page.goto(f"{WEB}/#/signup")
+    open_form(page, f"{WEB}/#/signup")
     page.locator("input[type=email]").first.fill(email(who))
     page.locator("input[formcontrolname=name]").fill(who)
     page.get_by_role("button", name="Continue").click()
@@ -126,7 +143,7 @@ def fill_signup(page: Page, who: str) -> None:
 
 
 def login(page: Page, who: str) -> None:
-    page.goto(f"{WEB}/#/login")
+    open_form(page, f"{WEB}/#/login")
     page.locator("input[type=email]").first.fill(email(who))
     page.get_by_role("button", name="Continue").click()
     page.locator("input[type=password]").first.fill(PASSWORDS[who])
