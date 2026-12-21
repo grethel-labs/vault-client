@@ -90,7 +90,25 @@ def dismiss(page: Page, name: str) -> None:
         page.wait_for_timeout(1000)
 
 
+def shown(page: Page, events: list[str]) -> str:
+    """What the sign-up page showed; no secret is on it (passwords stay in their fields)."""
+    body = page.locator("body").inner_text()[:600]
+    return "\n".join([f"at {page.url}", body, *events[-30:]])
+
+
 def register(page: Page, who: str) -> None:
+    events: list[str] = []
+    page.on("console", lambda m: events.append(f"console {m.type}: {m.text[:300]}"))
+    page.on("requestfailed", lambda q: events.append(f"failed {q.url[:200]}: {q.failure}"))
+    page.on("pageerror", lambda e: events.append(f"page error: {str(e)[:300]}"))
+    try:
+        fill_signup(page, who)
+    except Exception:
+        print(shown(page, events), file=sys.stderr, flush=True)
+        raise
+
+
+def fill_signup(page: Page, who: str) -> None:
     page.goto(f"{WEB}/#/signup")
     page.locator("input[type=email]").first.fill(email(who))
     page.locator("input[formcontrolname=name]").fill(who)

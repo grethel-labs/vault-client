@@ -105,6 +105,7 @@ class Front:
 
     async def _run(self) -> None:
         context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.load_cert_chain(self.certificate, self._key)
         server = await asyncio.start_server(self._handle, "127.0.0.1", self.port, ssl=context)
         self.port = server.sockets[0].getsockname()[1]
@@ -286,6 +287,14 @@ def idle() -> None:
         signal.pause()
 
 
+def reply(said: dict[str, Any]) -> None:
+    """Hand the answer to the caller. Standard output is the channel the credentials
+    travel back on, not a log: write it to that descriptor, all of it."""
+    rest = memoryview(f"{json.dumps(said)}\n".encode())
+    while rest:
+        rest = rest[os.write(1, rest) :]
+
+
 def main(args: list[str]) -> int:
     if args == ["idle"]:
         idle()
@@ -295,7 +304,7 @@ def main(args: list[str]) -> int:
     if args:
         return 2
     said = answer(sys.stdin.read())
-    print(json.dumps(said))
+    reply(said)
     return 0 if "data" in said else 1
 
 

@@ -1,5 +1,6 @@
 """The run, against a stand-in for Bitwarden's client. Every value here is made up."""
 
+import io
 import json
 import os
 import socket
@@ -256,6 +257,7 @@ def test_the_front_turns_tls_on_localhost_into_plain_http(tmp_path):
         threading.Thread(target=echo, daemon=True).start()
         with vault_read.Front(f"127.0.0.1:{server.getsockname()[1]}", tmp_path, 0) as front:
             context = ssl.create_default_context(cafile=str(front.certificate))
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
             with (
                 socket.create_connection(("127.0.0.1", front.port), timeout=10) as raw,
                 context.wrap_socket(raw, server_hostname="localhost") as tls,
@@ -263,3 +265,13 @@ def test_the_front_turns_tls_on_localhost_into_plain_http(tmp_path):
                 tls.sendall(b"hello")
                 assert tls.recv(100) == b"HELLO"
     assert Path(front.certificate).exists()
+
+
+def test_one_read_puts_its_answer_on_standard_output(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    said = {"format": 1, "data": {"items": [{"username": "made-up"}] * 5000}}
+    monkeypatch.setattr(vault_read, "answer", lambda _ask: said)
+    monkeypatch.setattr("sys.stdin", io.StringIO("{}"))
+    assert vault_read.main([]) == 0
+    assert capfd.readouterr().out == json.dumps(said) + "\n"
