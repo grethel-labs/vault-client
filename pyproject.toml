@@ -3,6 +3,9 @@ name = "vault-client"
 version = "0.0.0"
 description = "Bitwarden's command-line client as one short, sealed run for OpsTend"
 requires-python = ">=3.13"
+dependencies = [
+    "cryptography>=51.0.1",
+]
 
 [dependency-groups]
 dev = [

@@ -21,6 +21,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from playwright.sync_api import Page, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -264,12 +265,20 @@ def resting_state() -> str:
 
 
 def read(ask: dict[str, Any]) -> dict[str, Any]:
+    """One run with a key of its own, as OpsTend asks; a sealed answer comes back opened."""
+    key = AESGCM.generate_key(256)
     said = engine(
         "run", "--rm", "-i", "--network", f"{RUN}-app", *SEALED, "--volumes-from", f"{RUN}-client",
         "--entrypoint", "opstend-vault-read", IMAGE,
-        stdin=json.dumps(ask), check=False,
+        stdin=json.dumps({**ask, "key": base64.b64encode(key).decode()}), check=False,
     )  # fmt: skip
-    return dict(json.loads(said))
+    answer = dict(json.loads(said))
+    if "sealed" not in answer:
+        return answer
+    assert "made-up-" not in said, "a value left the container in the clear"
+    token = base64.b64decode(answer["sealed"])
+    opened = AESGCM(key).decrypt(token[:12], token[12:], b"opstend-vault-read/1")
+    return {"format": answer["format"], "data": json.loads(opened)}
 
 
 def names(answer: dict[str, Any]) -> list[str]:

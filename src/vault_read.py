@@ -4,16 +4,23 @@
 `opstend-vault-read idle` waits and does nothing else: it listens on no port and holds no
 session. Without an argument it is one read. It gets on standard input::
 
-    {"format": 1, "client_id": …, "client_secret": …, "password": …, "organisation": …}
+    {"format": 1, "client_id": …, "client_secret": …, "password": …, "organisation": …,
+     "key": …}
 
-(`organisation` is its id or its name) and prints one line, either::
+(`organisation` is its id or its name; `key` is 32 bytes in base64, fresh for this run)
+and prints one line, either::
 
-    {"format": 1, "data": {"organisations": [...], "collections": [...], "items": [...]}}
+    {"format": 1, "sealed": "…"}
     {"format": 1, "error": "sign_in_failed" | "wrong_password" | "rate_limited" | "unreachable"}
 
 It signs in only when it is not signed in, unlocks, synchronises, reads and locks again.
 Entries are given out only when the account is a confirmed plain member (role "user") of
 that organisation, because any other role sees more than what was shared with it.
+
+`sealed` is base64 of a 12 byte nonce and the AES-256-GCM ciphertext (associated data
+`opstend-vault-read/1`) of `{"organisations": [...], "collections": [...], "items": [...]}`.
+Standard output may be written down by whatever runs the container, so no value leaves
+this process in the clear; without a usable key nothing is read at all.
 
 Nothing is logged: everything the client says may name or hold a credential.
 """
@@ -21,6 +28,7 @@ Nothing is logged: everything the client says may name or hold a credential.
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import os
 import shutil
@@ -34,11 +42,14 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
 
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
 USER_ROLE = 2
 CONFIRMED = 2
 PORT = int(os.environ.get("VAULT_PORT", "8443"))  # the client keeps the address it signed in at
 SERVER = os.environ.get("VAULT_SERVER", "app:80")
 STEP_TIMEOUT = 30
+SEALED_AS = b"opstend-vault-read/1"
 
 # What the client or Vaultwarden say, in lower case, and what it means.
 MEANINGS = (
@@ -249,12 +260,26 @@ def entry(item: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def sealing(key: str) -> AESGCM:
+    raw = base64.b64decode(key, validate=True)
+    if len(raw) != 32:
+        raise RunFailedError("unreachable")
+    return AESGCM(raw)
+
+
+def seal(cipher: AESGCM, data: dict[str, Any]) -> str:
+    nonce = os.urandom(12)
+    sealed = cipher.encrypt(nonce, json.dumps(data).encode(), SEALED_AS)
+    return base64.b64encode(nonce + sealed).decode()
+
+
 def answer(asked: str) -> dict[str, Any]:
     try:
         doc = json.loads(asked)
         if doc["format"] != 1:
             raise RunFailedError("unreachable")
         client_id, organisation = str(doc["client_id"]), str(doc["organisation"])
+        cipher = sealing(doc["key"])
         secrets = {
             "BW_CLIENTID": client_id,
             "BW_CLIENTSECRET": str(doc["client_secret"]),
@@ -272,7 +297,8 @@ def answer(asked: str) -> dict[str, Any]:
             }
             server = f"https://localhost:{front.port}"
             account = client_id.removeprefix("user.")
-            return {"format": 1, "data": read(Client(env), server, account, organisation)}
+            data = read(Client(env), server, account, organisation)
+            return {"format": 1, "sealed": seal(cipher, data)}
     except RunFailedError as failed:
         return {"format": 1, "error": failed.code}
     except Exception:  # whatever it says may hold a value
@@ -287,14 +313,6 @@ def idle() -> None:
         signal.pause()
 
 
-def reply(said: dict[str, Any]) -> None:
-    """Hand the answer to the caller. Standard output is the channel the credentials
-    travel back on, not a log: write it to that descriptor, all of it."""
-    rest = memoryview(f"{json.dumps(said)}\n".encode())
-    while rest:
-        rest = rest[os.write(1, rest) :]
-
-
 def main(args: list[str]) -> int:
     if args == ["idle"]:
         idle()
@@ -304,8 +322,8 @@ def main(args: list[str]) -> int:
     if args:
         return 2
     said = answer(sys.stdin.read())
-    reply(said)
-    return 0 if "data" in said else 1
+    print(json.dumps(said))
+    return 0 if "sealed" in said else 1
 
 
 if __name__ == "__main__":

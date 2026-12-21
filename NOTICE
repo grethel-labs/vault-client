@@ -16,3 +16,6 @@ The base image is the official python image (Debian); its packages carry their o
 licenses in /usr/share/doc.
 
 Bitwarden is a trademark of Bitwarden Inc. This project is not affiliated with Bitwarden.
+
+The image also installs the Python package cryptography (Apache-2.0 or BSD-3-Clause) with
+its dependencies cffi (MIT) and pycparser (BSD-3-Clause), pinned in requirements.txt.

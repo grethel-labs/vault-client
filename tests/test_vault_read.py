@@ -1,6 +1,6 @@
 """The run, against a stand-in for Bitwarden's client. Every value here is made up."""
 
-import io
+import base64
 import json
 import os
 import socket
@@ -10,8 +10,10 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 import vault_read
 
@@ -23,11 +25,23 @@ ASK = {
     "client_secret": "madeUpClientSecret",
     "password": "made-up master password",
     "organisation": "OpsTend",
+    "key": base64.b64encode(bytes(range(32))).decode(),
 }
+
+
+def unsealed(said: dict[str, Any]) -> dict[str, Any]:
+    """The answer as OpsTend sees it: a sealed one opened with the key it gave."""
+    if "sealed" not in said:
+        return said
+    token = base64.b64decode(said["sealed"])
+    opened = AESGCM(bytes(range(32))).decrypt(token[:12], token[12:], b"opstend-vault-read/1")
+    return {"format": said["format"], "data": json.loads(opened)}
+
 
 FAKE = """#!{python}
 import json, os, sys
 from pathlib import Path
+from typing import Any
 
 home = Path(os.environ["FAKE_BW"])
 state = json.loads((home / "state.json").read_text())
@@ -133,7 +147,7 @@ def bw(tmp_path, monkeypatch):
 
 
 def test_signs_in_unlocks_reads_and_locks(bw):
-    got = vault_read.answer(json.dumps(ASK))
+    got = unsealed(vault_read.answer(json.dumps(ASK)))
     data = got["data"]
     assert data["organisations"] == [{"id": ORG, "name": "OpsTend", "type": 2, "status": 2}]
     assert data["collections"] == [{"id": "c1", "name": "Household", "organizationId": ORG}]
@@ -173,7 +187,7 @@ def test_another_account_signs_the_old_one_out(bw):
 @pytest.mark.parametrize(("role", "status"), [(0, 2), (1, 2), (4, 2), (2, 1)])
 def test_no_entry_leaves_when_the_account_may_see_more_than_shared(bw, role, status):
     bw.change(organizations=[{"id": ORG, "name": "OpsTend", "type": role, "status": status}])
-    data = vault_read.answer(json.dumps(ASK))["data"]
+    data = unsealed(vault_read.answer(json.dumps(ASK)))["data"]
     assert data["items"] == []
     assert not any(c.startswith("list items") for c in bw.calls())
 
@@ -221,7 +235,7 @@ def test_a_session_the_server_ended_is_signed_in_again_once(bw, monkeypatch):
         return original(self, *args)
 
     monkeypatch.setattr(vault_read.Client, "run", run)
-    assert "data" in vault_read.answer(json.dumps(ASK))
+    assert "sealed" in vault_read.answer(json.dumps(ASK))
     assert bw.calls().count("login --apikey") == 1
 
 
@@ -267,11 +281,16 @@ def test_the_front_turns_tls_on_localhost_into_plain_http(tmp_path):
     assert Path(front.certificate).exists()
 
 
-def test_one_read_puts_its_answer_on_standard_output(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    said = {"format": 1, "data": {"items": [{"username": "made-up"}] * 5000}}
-    monkeypatch.setattr(vault_read, "answer", lambda _ask: said)
-    monkeypatch.setattr("sys.stdin", io.StringIO("{}"))
-    assert vault_read.main([]) == 0
-    assert capfd.readouterr().out == json.dumps(said) + "\n"
+def test_the_answer_leaves_only_sealed(bw):
+    first = vault_read.answer(json.dumps(ASK))
+    assert sorted(first) == ["format", "sealed"]
+    line = json.dumps(first)
+    assert not any(v in line for v in ("made-up-user", "made-up-pass", "Household", "OpsTend"))
+    assert vault_read.answer(json.dumps(ASK))["sealed"] != first["sealed"]
+
+
+@pytest.mark.parametrize("key", [None, "", "not base64!", base64.b64encode(b"short").decode(), 7])
+def test_nothing_is_read_without_a_key_to_seal_it(bw, key):
+    asked = {k: v for k, v in ASK.items() if k != "key"} | ({} if key is None else {"key": key})
+    assert vault_read.answer(json.dumps(asked)) == {"format": 1, "error": "unreachable"}
+    assert bw.calls() == []

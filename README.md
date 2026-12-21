@@ -21,11 +21,17 @@ Question:
 
 ```json
 {"format": 1, "client_id": "user.…", "client_secret": "…", "password": "…",
- "organisation": "id or name"}
+ "organisation": "id or name", "key": "base64 of 32 bytes, fresh for this run"}
 ```
 
-Answer: `{"format": 1, "data": {"organisations": …, "collections": …, "items": …}}` or
+Answer: `{"format": 1, "sealed": "…"}` or
 `{"format": 1, "error": "sign_in_failed" | "wrong_password" | "rate_limited" | "unreachable"}`.
+
+Whatever runs a container may write its standard output down (journald, log files), so
+the answer is never there in the clear: `sealed` is base64 of a 12 byte nonce and the
+AES-256-GCM ciphertext, with the associated data `opstend-vault-read/1`, of
+`{"organisations": …, "collections": …, "items": …}` under the caller's key. Without a
+usable key nothing is read.
 
 The read container needs the data volume of the idle one and Vaultwarden on its network
 (`VAULT_SERVER`, default `app:80`, plain HTTP). The client refuses HTTP, so the run puts

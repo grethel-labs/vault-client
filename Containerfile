@@ -1,5 +1,5 @@
 # Bitwarden's command-line client (GPL build) from the publisher's release, version and
-# checksum fixed (client.env), and the script of one run. No packages are added at build.
+# checksum fixed (client.env), and the script of one run. The one package added is pinned by checksum.
 FROM docker.io/library/python:3.13-slim@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534 AS fetch
 ARG TARGETARCH
 ARG BW_VERSION
@@ -11,6 +11,11 @@ RUN python3 -I /fetch_client.py "$TARGETARCH" "$BW_VERSION" "$BW_SHA256_AMD64" "
 FROM docker.io/library/python:3.13-slim@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534
 ARG VERSION=0.0.0
 ARG BW_VERSION
+# What the script seals its answer with, every file by its checksum (requirements.txt).
+COPY requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir --disable-pip-version-check --require-hashes --only-binary=:all: \
+      -r /tmp/requirements.txt \
+ && rm /tmp/requirements.txt
 COPY --from=fetch /out/bw /usr/local/bin/bw
 COPY --chmod=0755 src/vault_read.py /usr/local/bin/opstend-vault-read
 COPY LICENSE NOTICE LICENSE_GPL.txt /usr/share/doc/vault-client/
