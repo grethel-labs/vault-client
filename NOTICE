@@ -1,0 +1,18 @@
+vault-client
+Copyright 2026 the vault-client authors
+
+The code of this repository is licensed under the Apache License, Version 2.0 (LICENSE).
+
+The container image also contains Bitwarden's command-line client, the GPL build
+("bw-oss"), unchanged as Bitwarden publishes it:
+
+  Bitwarden CLI, Copyright Bitwarden Inc., GNU General Public License version 3
+  (LICENSE_GPL.txt). Version and SHA-256 of the binaries: client.env.
+  Corresponding source: https://github.com/bitwarden/clients, tag cli-v<version>; the
+  source archive of that tag is also attached to every release of this repository.
+
+It runs as a program of its own; the script here starts it and reads what it prints.
+The base image is the official python image (Debian); its packages carry their own
+licenses in /usr/share/doc.
+
+Bitwarden is a trademark of Bitwarden Inc. This project is not affiliated with Bitwarden.
